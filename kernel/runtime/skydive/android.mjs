@@ -349,7 +349,8 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
       return {};
     }
     if (foreground && body.type === 'computer.confirm.cancel') return {};
-    if (foreground && body.type === 'computer.hotkey' && (body.name === 'spotlight' || body.name === 'show_desktop'))
+    if (foreground && body.type === 'computer.hotkey' &&
+        ['spotlight', 'show_desktop', 'mission_control', 'recents', 'overview'].includes(body.name))
       return execute({...source, command:'key ' + body.name});
     if (body.type === 'computer.ink' || body.type === 'computer.annotations.clear') {
       if (!ink) throw new InvalidCommand('No ink surface');

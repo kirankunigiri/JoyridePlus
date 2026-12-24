@@ -16,7 +16,11 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Dispatches touch gestures via stock AccessibilityService. Main thread only. */
+/**
+ * Dispatches touch gestures via stock AccessibilityService using single-shot
+ * (non-continued) GestureDescriptions so Android 13–17 MotionEventInjector
+ * never cancels mid-hold or mid-pinch. Main thread only.
+ */
 internal class SkydiveGesture(
     private val ax: SkydiveWindows,
     private val screen: Rect,
@@ -24,203 +28,28 @@ internal class SkydiveGesture(
     private val holdLimitMs: Long,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    private var activeDrag: ActiveDrag? = null
+    private var pendingDrag: PendingDrag? = null
+    private var gestureActive = false
     private var lastId = 0L
 
-    val isDragging: Boolean get() = activeDrag != null
+    val isDragging: Boolean get() = pendingDrag != null || gestureActive
 
-    /**
-     * Hybrid drag controller:
-     * - Fast drags (< 180ms before move) buffer into one smooth 350ms swipe + settle (ideal for map panning).
-     * - Held drags (>= 180ms hold, or right-button drag) press down LIVE on screen, hold stationary so
-     *   drag-and-drop icons visibly lift in the video stream, keep the pointer alive while waiting,
-     *   glide continuously along incoming move waypoints, and settle cleanly on drop.
-     */
-    private inner class ActiveDrag(
+    private inner class PendingDrag(
         val id: Long,
         startX: Float,
         startY: Float,
-        private val forceLongPress: Boolean,
+        val forceLongPress: Boolean,
     ) {
         val downAt = SystemClock.uptimeMillis()
         var firstMoveAt: Long? = null
-        val bufferedPoints = mutableListOf(PointF(startX, startY))
-
-        var live = false
-        var inFlight = false
+        var lastMoveAt: Long? = null
+        val points = mutableListOf(PointF(startX, startY))
         var cancelled = false
-        var releaseRequested = false
-        var releaseDone: ((Boolean) -> Unit)? = null
-        var liveStroke: StrokeDescription? = null
-        var currentX = startX
-        var currentY = startY
-        val queuedMoves = ArrayDeque<PointF>()
-
-        val liveTrigger = Runnable {
-            if (activeDrag === this && !live && !cancelled && !releaseRequested && bufferedPoints.size <= 1) {
-                beginLiveHold(LONG_PRESS_HOLD_MS)
-            }
-        }
-        val expiry = Runnable { if (activeDrag === this) cancel() }
-
-        fun start() {
-            main.postDelayed(expiry, holdLimitMs)
-            if (forceLongPress) {
-                beginLiveHold(LONG_PRESS_HOLD_MS)
-            } else {
-                main.postDelayed(liveTrigger, LIVE_HOLD_TRIGGER_MS)
-            }
-        }
+        val expiry = Runnable { if (pendingDrag === this) cancel() }
 
         fun clear() {
-            main.removeCallbacks(liveTrigger)
             main.removeCallbacks(expiry)
-            if (activeDrag === this) activeDrag = null
-        }
-
-        fun beginLiveHold(holdMs: Long) {
-            if (live || cancelled || releaseRequested) return
-            main.removeCallbacks(liveTrigger)
-            live = true
-            inFlight = true
-            overlay.showAction("Holding…")
-            Log.i("Joyride", "Live hold down at (${currentX.roundToInt()},${currentY.roundToInt()}) for ${holdMs}ms")
-            val stroke = StrokeDescription(at(currentX, currentY), 0L, holdMs, true)
-            liveStroke = stroke
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build()) { ok ->
-                onLiveStepFinished(ok)
-            }
-        }
-
-        fun onMove(x: Float, y: Float) {
-            if (firstMoveAt == null) firstMoveAt = SystemClock.uptimeMillis()
-            if (!live) {
-                main.removeCallbacks(liveTrigger)
-                val last = bufferedPoints.last()
-                if (hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.0) {
-                    bufferedPoints.add(PointF(x, y))
-                }
-                return
-            }
-            val prev = queuedMoves.lastOrNull() ?: PointF(currentX, currentY)
-            if (hypot((x - prev.x).toDouble(), (y - prev.y).toDouble()) >= 1.0) {
-                queuedMoves.addLast(PointF(x, y))
-            }
-        }
-
-        fun onUp(x: Float, y: Float, done: (Boolean) -> Unit) {
-            main.removeCallbacks(liveTrigger)
-            if (!live) {
-                val last = bufferedPoints.last()
-                if (hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.0) {
-                    bufferedPoints.add(PointF(x, y))
-                }
-                val pts = bufferedPoints.toList()
-                val holdDelay = (firstMoveAt ?: SystemClock.uptimeMillis()) - downAt
-                clear()
-                if (holdDelay >= LIVE_HOLD_TRIGGER_MS) {
-                    dispatchHoldThenDrag(pts, holdDelay.coerceIn(LONG_PRESS_HOLD_MS, 2_000L), done)
-                } else {
-                    dispatchBufferedDrag(pts, done)
-                }
-                return
-            }
-            val prev = queuedMoves.lastOrNull() ?: PointF(currentX, currentY)
-            if (hypot((x - prev.x).toDouble(), (y - prev.y).toDouble()) >= 1.0) {
-                queuedMoves.addLast(PointF(x, y))
-            }
-            releaseRequested = true
-            releaseDone = done
-            if (!inFlight) stepLive()
-        }
-
-        fun onCancel() {
-            if (cancelled) return
-            cancelled = true
-            main.removeCallbacks(liveTrigger)
-            main.removeCallbacks(expiry)
-            if (!live) {
-                clear()
-                return
-            }
-            if (!inFlight) stepLive()
-        }
-
-        private fun onLiveStepFinished(ok: Boolean) {
-            inFlight = false
-            if (!ok) {
-                Log.w("Joyride", "Live drag stroke cancelled")
-                val cb = releaseDone
-                releaseDone = null
-                clear()
-                cb?.invoke(false)
-                return
-            }
-            stepLive()
-        }
-
-        private fun stepLive() {
-            val stroke = liveStroke ?: run {
-                val cb = releaseDone
-                releaseDone = null
-                clear()
-                cb?.invoke(false)
-                return
-            }
-            if (cancelled) {
-                val cb = releaseDone
-                releaseDone = null
-                clear()
-                val lift = stroke.continueStroke(at(currentX, currentY), 0L, 1L, false)
-                dispatchGesture(GestureDescription.Builder().addStroke(lift).build()) {
-                    cb?.invoke(false)
-                }
-                return
-            }
-            if (queuedMoves.isNotEmpty()) {
-                val path = Path().apply { moveTo(currentX, currentY) }
-                var dist = 0.0
-                var px = currentX
-                var py = currentY
-                while (queuedMoves.isNotEmpty()) {
-                    val pt = queuedMoves.removeFirst()
-                    dist += hypot((pt.x - px).toDouble(), (pt.y - py).toDouble())
-                    path.lineTo(pt.x, pt.y)
-                    px = pt.x
-                    py = pt.y
-                }
-                val dur = (dist * 0.55).toLong().coerceIn(260L, 480L)
-                currentX = px
-                currentY = py
-                overlay.point(currentX, currentY, false, dur)
-                overlay.showAction("Dragging")
-                Log.i("Joyride", "Live drag move to (${currentX.roundToInt()},${currentY.roundToInt()}) over ${dur}ms")
-                val next = stroke.continueStroke(path, 0L, dur, true)
-                liveStroke = next
-                inFlight = true
-                dispatchGesture(GestureDescription.Builder().addStroke(next).build()) { ok ->
-                    onLiveStepFinished(ok)
-                }
-                return
-            }
-            if (releaseRequested) {
-                Log.i("Joyride", "Live drag drop at (${currentX.roundToInt()},${currentY.roundToInt()})")
-                val cb = releaseDone
-                releaseDone = null
-                clear()
-                val drop = stroke.continueStroke(at(currentX, currentY), 0L, DROP_SETTLE_MS, false)
-                dispatchGesture(GestureDescription.Builder().addStroke(drop).build()) { ok ->
-                    cb?.invoke(ok)
-                }
-                return
-            }
-            // Keep pointer pressed motionless while waiting for Skydive to see the lifted icon and move.
-            val keep = stroke.continueStroke(at(currentX, currentY), 0L, HOLD_HEARTBEAT_MS, true)
-            liveStroke = keep
-            inFlight = true
-            dispatchGesture(GestureDescription.Builder().addStroke(keep).build()) { ok ->
-                onLiveStepFinished(ok)
-            }
+            if (pendingDrag === this) pendingDrag = null
         }
     }
 
@@ -229,10 +58,60 @@ internal class SkydiveGesture(
             if (id < lastId) return
             lastId = id
         }
-        activeDrag?.onCancel()
+        val drag = pendingDrag ?: return
+        if (drag.cancelled) return
+        drag.cancelled = true
+        drag.clear()
     }
 
     private fun at(x: Float, y: Float) = Path().apply { moveTo(x, y) }
+
+    /**
+     * Appends [targetLen] pixels of 1.5px micro-oscillation around (x, y) to [path].
+     * Stays well inside Android's ~24px touchSlop (so Views treat the finger as completely
+     * stationary for long-press / drop-target lock / zero release velocity), while letting
+     * a single non-continued StrokeDescription allocate exact hold duration via PathMeasure.
+     */
+    private fun appendStationaryHold(path: Path, x: Float, y: Float, targetLen: Float) {
+        if (targetLen <= 0.5f) return
+        val step = (targetLen / 400f).coerceIn(1.5f, 4.0f)
+        val altX = if (x + step < screen.right - 1) x + step else (x - step).coerceAtLeast(screen.left + 1f)
+        val seg = abs(altX - x)
+        if (seg < 0.25f) return
+        var built = 0f
+        while (built + seg * 2f <= targetLen) {
+            path.lineTo(altX, y)
+            path.lineTo(x, y)
+            built += seg * 2f
+        }
+        if (built < targetLen) {
+            path.lineTo(altX, y)
+            path.lineTo(x, y)
+        }
+    }
+
+    private fun buildTimedStrokePath(
+        points: List<PointF>,
+        holdMs: Long,
+        moveMs: Long,
+        settleMs: Long,
+    ): Path {
+        val first = points.first()
+        val last = points.last()
+        var moveDist = 0f
+        for (i in 1 until points.size) {
+            moveDist += hypot(
+                (points[i].x - points[i - 1].x).toDouble(),
+                (points[i].y - points[i - 1].y).toDouble(),
+            ).toFloat()
+        }
+        val speed = (moveDist / moveMs.coerceAtLeast(1L)).coerceAtLeast(0.15f)
+        val path = Path().apply { moveTo(first.x, first.y) }
+        if (holdMs > 0L) appendStationaryHold(path, first.x, first.y, speed * holdMs)
+        for (i in 1 until points.size) path.lineTo(points[i].x, points[i].y)
+        if (settleMs > 0L) appendStationaryHold(path, last.x, last.y, speed * settleMs)
+        return path
+    }
 
     fun apply(method: String, p: JSONObject, width: Int, height: Int, done: (Boolean) -> Unit) {
         val sx = screen.width().toFloat() / width
@@ -242,7 +121,7 @@ internal class SkydiveGesture(
         if (!screen.contains(x.toInt(), y.toInt())) return done(false)
         val phase = p.optString("phase")
         val id = p.optLong("gesture_id", -1)
-        val drag = activeDrag
+        val drag = pendingDrag
         if (drag != null && (drag.cancelled || method != "drag" ||
                 id != drag.id || id <= 0 || (phase != "move" && phase != "up"))) return done(false)
         if (phase == "down" && id <= lastId) return done(false)
@@ -256,26 +135,45 @@ internal class SkydiveGesture(
             "drag" -> when (phase) {
                 "down" -> {
                     lastId = id
-                    val next = ActiveDrag(id, x, y, forceLongPress = p.optBoolean("long_press"))
-                    activeDrag = next
-                    next.start()
+                    val next = PendingDrag(id, x, y, forceLongPress = p.optBoolean("long_press"))
+                    pendingDrag = next
+                    main.postDelayed(next.expiry, holdLimitMs)
                     done(true)
                 }
                 "move" -> {
                     if (drag == null) return done(false)
-                    drag.onMove(x, y)
+                    val now = SystemClock.uptimeMillis()
+                    if (drag.firstMoveAt == null) drag.firstMoveAt = now
+                    drag.lastMoveAt = now
+                    val last = drag.points.last()
+                    if (hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.0) {
+                        drag.points.add(PointF(x, y))
+                    }
                     done(true)
                 }
                 "up" -> {
                     if (drag == null) return done(false)
-                    drag.onUp(x, y, done)
+                    val now = SystemClock.uptimeMillis()
+                    val last = drag.points.last()
+                    if (hypot((x - last.x).toDouble(), (y - last.y).toDouble()) >= 1.0) {
+                        drag.points.add(PointF(x, y))
+                    }
+                    val pts = drag.points.toList()
+                    val elapsedBeforeMove = (drag.firstMoveAt ?: now) - drag.downAt
+                    val elapsedAfterMove = drag.lastMoveAt?.let { now - it } ?: 0L
+                    val longPress = drag.forceLongPress || elapsedBeforeMove >= LONG_PRESS_TRIGGER_MS
+                    drag.clear()
+                    val holdMs = if (longPress) elapsedBeforeMove.coerceIn(LONG_PRESS_HOLD_MS, 2_000L) else 0L
+                    val postHoldMs = if (elapsedAfterMove >= POST_HOLD_TRIGGER_MS) {
+                        elapsedAfterMove.coerceIn(POST_HOLD_MIN_MS, 1_200L)
+                    } else 0L
+                    dispatchDragPath(pts, holdMs, postHoldMs, done)
                 }
                 "" -> {
                     val endX = p.getInt("to_x") * sx
                     val endY = p.getInt("to_y") * sy
                     if (p.optBoolean("pointer_drag")) {
-                        overlay.point(endX, endY, false, DRAG_MS)
-                        dispatchSettledSwipe(PointF(x, y), PointF(endX, endY), DRAG_MS, done)
+                        dispatchDragPath(listOf(PointF(x, y), PointF(endX, endY)), holdMs = 0L, postHoldMs = 0L, done = done)
                     } else {
                         dispatchClampedScroll(x, y, endX, endY, done)
                     }
@@ -286,7 +184,7 @@ internal class SkydiveGesture(
         }
     }
 
-    private fun dispatchHoldThenDrag(points: List<PointF>, holdMs: Long, done: (Boolean) -> Unit) {
+    private fun dispatchDragPath(points: List<PointF>, holdMs: Long, postHoldMs: Long, done: (Boolean) -> Unit) {
         val first = points.first()
         val last = points.last()
         var totalDist = 0.0
@@ -297,62 +195,28 @@ internal class SkydiveGesture(
             )
         }
         if (totalDist < 4.0) {
-            dispatch(StrokeDescription(at(first.x, first.y), 0L, holdMs), done)
+            val tapMs = maxOf(holdMs, postHoldMs).takeIf { it > 0L } ?: 50L
+            dispatch(StrokeDescription(at(first.x, first.y), 0L, tapMs), done)
             return
         }
-        val path = Path().apply {
-            moveTo(first.x, first.y)
-            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
-        }
-        val moveMs = (totalDist * 0.55).toLong().coerceIn(300L, 480L)
-        Log.i("Joyride", "Hold-then-drag ${holdMs}ms -> (${last.x.roundToInt()},${last.y.roundToInt()}) over ${moveMs}ms")
-        val holdStroke = StrokeDescription(at(first.x, first.y), 0L, holdMs, true)
-        dispatchGesture(GestureDescription.Builder().addStroke(holdStroke).build()) { held ->
-            if (!held) return@dispatchGesture done(false)
-            overlay.point(last.x, last.y, false, moveMs)
-            val moveStroke = holdStroke.continueStroke(path, 0L, moveMs, true)
-            dispatchGesture(GestureDescription.Builder().addStroke(moveStroke).build()) { moved ->
-                if (!moved) return@dispatchGesture done(false)
-                val dropStroke = moveStroke.continueStroke(at(last.x, last.y), 0L, DROP_SETTLE_MS, false)
-                dispatchGesture(GestureDescription.Builder().addStroke(dropStroke).build(), done)
-            }
-        }
-    }
-
-    private fun dispatchBufferedDrag(points: List<PointF>, done: (Boolean) -> Unit) {
-        val first = points.first()
-        val last = points.last()
-        var totalDist = 0.0
-        for (i in 1 until points.size) {
-            totalDist += hypot(
-                (points[i].x - points[i - 1].x).toDouble(),
-                (points[i].y - points[i - 1].y).toDouble(),
+        val moveMs = if (holdMs > 0L) (totalDist * 0.55).toLong().coerceIn(360L, 520L) else DRAG_MS
+        val settleMs = maxOf(postHoldMs, if (holdMs > 0L) DROP_SETTLE_MS else SETTLE_MS)
+        val totalMs = holdMs + moveMs + settleMs
+        val path = buildTimedStrokePath(points, holdMs, moveMs, settleMs)
+        if (holdMs > 0L || postHoldMs > 0L) {
+            overlay.showAction(if (holdMs > 0L) "Holding & dragging" else "Dragging & holding")
+            Log.i(
+                "Joyride",
+                "Timed drag pre=${holdMs}ms move=${moveMs}ms post=${settleMs}ms " +
+                    "(${first.x.roundToInt()},${first.y.roundToInt()})->(${last.x.roundToInt()},${last.y.roundToInt()})",
             )
         }
-        if (totalDist < 4.0) {
-            dispatch(StrokeDescription(at(first.x, first.y), 0L, 50L), done)
-            return
-        }
-        val path = Path().apply {
-            moveTo(first.x, first.y)
-            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
-        }
-        overlay.point(last.x, last.y, false, DRAG_MS)
-        val moveStroke = StrokeDescription(path, 0L, DRAG_MS, true)
-        dispatchGesture(GestureDescription.Builder().addStroke(moveStroke).build()) { ok ->
-            if (!ok) return@dispatchGesture done(false)
-            val settle = moveStroke.continueStroke(at(last.x, last.y), 0L, SETTLE_MS, false)
-            dispatchGesture(GestureDescription.Builder().addStroke(settle).build(), done)
-        }
-    }
-
-    private fun dispatchSettledSwipe(start: PointF, end: PointF, durationMs: Long, done: (Boolean) -> Unit) {
-        val path = at(start.x, start.y).apply { lineTo(end.x, end.y) }
-        val moveStroke = StrokeDescription(path, 0L, durationMs, true)
-        dispatchGesture(GestureDescription.Builder().addStroke(moveStroke).build()) { ok ->
-            if (!ok) return@dispatchGesture done(false)
-            val settle = moveStroke.continueStroke(at(end.x, end.y), 0L, SETTLE_MS, false)
-            dispatchGesture(GestureDescription.Builder().addStroke(settle).build(), done)
+        overlay.point(last.x, last.y, false, totalMs)
+        gestureActive = true
+        dispatchGesture(GestureDescription.Builder().addStroke(StrokeDescription(path, 0L, totalMs)).build()) { ok ->
+            gestureActive = false
+            if (holdMs > 0L || postHoldMs > 0L) Log.i("Joyride", "Timed drag finished ok=$ok")
+            done(ok)
         }
     }
 
@@ -377,7 +241,7 @@ internal class SkydiveGesture(
     }
 
     fun pinch(p: JSONObject, width: Int, height: Int, done: (Boolean) -> Unit) {
-        if (activeDrag != null || width <= 0 || height <= 0) return done(false)
+        if (pendingDrag != null || width <= 0 || height <= 0) return done(false)
         val sx = screen.width().toFloat() / width
         val sy = screen.height().toFloat() / height
         val rawX = p.optDouble("x", width / 2.0).toFloat() * sx
@@ -457,29 +321,19 @@ internal class SkydiveGesture(
             durationMs,
         )
 
-        val pathA = at(startA.x, startA.y).apply { lineTo(endA.x, endA.y) }
-        val pathB = at(startB.x, startB.y).apply { lineTo(endB.x, endB.y) }
-        val moveA = StrokeDescription(pathA, 0L, durationMs, true)
-        val moveB = StrokeDescription(pathB, STAGGER_MS, (durationMs - STAGGER_MS).coerceAtLeast(1L), true)
-        val moveGesture = GestureDescription.Builder()
-            .addStroke(moveA)
-            .addStroke(moveB)
+        // Single atomic multi-touch gesture with staggered start (0ms / 16ms), smooth pinch,
+        // and stationary settle tail (zero release velocity) without using continueStroke.
+        val durA = durationMs + PINCH_SETTLE_MS + STAGGER_MS
+        val durB = (durationMs - STAGGER_MS).coerceAtLeast(1L) + PINCH_SETTLE_MS
+        val pathA = buildTimedStrokePath(listOf(startA, endA), 0L, durationMs, PINCH_SETTLE_MS + STAGGER_MS)
+        val pathB = buildTimedStrokePath(listOf(startB, endB), 0L, (durationMs - STAGGER_MS).coerceAtLeast(1L), PINCH_SETTLE_MS)
+        val gesture = GestureDescription.Builder()
+            .addStroke(StrokeDescription(pathA, 0L, durA))
+            .addStroke(StrokeDescription(pathB, STAGGER_MS, durB))
             .build()
-        dispatchGesture(moveGesture) { moved ->
-            if (!moved) {
-                Log.w("Joyride", "Pinch move phase cancelled")
-                return@dispatchGesture done(false)
-            }
-            val settleA = moveA.continueStroke(at(endA.x, endA.y), 0L, PINCH_SETTLE_MS + STAGGER_MS, false)
-            val settleB = moveB.continueStroke(at(endB.x, endB.y), 0L, PINCH_SETTLE_MS, false)
-            val settleGesture = GestureDescription.Builder()
-                .addStroke(settleA)
-                .addStroke(settleB)
-                .build()
-            dispatchGesture(settleGesture) { settled ->
-                if (!settled) Log.w("Joyride", "Pinch settle phase cancelled")
-                done(settled)
-            }
+        dispatchGesture(gesture) { ok ->
+            Log.i("Joyride", "Pinch finished ok=$ok")
+            done(ok)
         }
     }
 
@@ -503,12 +357,13 @@ internal class SkydiveGesture(
     private companion object {
         const val DRAG_MS = 350L
         const val SCROLL_MS = 300L
-        const val SETTLE_MS = 32L
-        const val DROP_SETTLE_MS = 80L
-        const val LIVE_HOLD_TRIGGER_MS = 180L
-        const val LONG_PRESS_HOLD_MS = 560L
-        const val HOLD_HEARTBEAT_MS = 200L
-        const val PINCH_SETTLE_MS = 40L
+        const val SETTLE_MS = 36L
+        const val DROP_SETTLE_MS = 150L
+        const val LONG_PRESS_TRIGGER_MS = 280L
+        const val LONG_PRESS_HOLD_MS = 650L
+        const val POST_HOLD_TRIGGER_MS = 220L
+        const val POST_HOLD_MIN_MS = 550L
+        const val PINCH_SETTLE_MS = 45L
         const val STAGGER_MS = 16L
     }
 }

@@ -202,6 +202,10 @@ class SkydiveForeground : android.app.Service() {
                         controls?.showAction("Home")
                         ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                     }
+                    "mission_control", "recents", "overview" -> {
+                        controls?.showAction("Recents")
+                        ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                    }
                     "home" -> {
                         if (window.editor == null && window.input == null) {
                             controls?.showAction("Home")
