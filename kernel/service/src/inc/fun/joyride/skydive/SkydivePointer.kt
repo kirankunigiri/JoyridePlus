@@ -49,15 +49,38 @@ internal class SkydivePointer(context: Context) : FrameLayout(context) {
             canvas.drawCircle(width/2f, height/2f, 27*d, pen)
         }
     }
+    private fun touchRing(): View = object : View(context) {
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = 0x44ffffff
+        }
+        private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        override fun onDraw(canvas: Canvas) {
+            val r = 16 * d
+            canvas.drawCircle(width/2f, height/2f, r, fill)
+            pen.color = ink
+            pen.strokeWidth = 4.5f * d
+            canvas.drawCircle(width/2f, height/2f, r, pen)
+            pen.color = Color.WHITE
+            pen.strokeWidth = 2.5f * d
+            canvas.drawCircle(width/2f, height/2f, r, pen)
+        }
+    }
+    private val fingerA = touchRing()
+    private val fingerB = touchRing()
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         clipChildren = false // Let the greeting's shadow extend beyond the text view.
         // Touch coordinates and the parked cursor are measured from the left edge.
         layoutDirection = LAYOUT_DIRECTION_LTR
         addView(pulse, (62*d).toInt(), (62*d).toInt())
+        addView(fingerA, (42*d).toInt(), (42*d).toInt())
+        addView(fingerB, (42*d).toInt(), (42*d).toInt())
         addView(cursor, (44*d).toInt(), (44*d).toInt())
         cursor.pivotX = 4 * d
         cursor.pivotY = 4 * d
+        fingerA.alpha = 0f
+        fingerB.alpha = 0f
         targetChanged(false)
     }
 
@@ -103,6 +126,10 @@ internal class SkydivePointer(context: Context) : FrameLayout(context) {
         this.available = available
         pulse.animate().cancel()
         pulse.alpha = 0f
+        fingerA.animate().cancel()
+        fingerA.alpha = 0f
+        fingerB.animate().cancel()
+        fingerB.alpha = 0f
         if (available || connecting) {
             showIfReady()
         } else {
@@ -174,6 +201,39 @@ internal class SkydivePointer(context: Context) : FrameLayout(context) {
         if (!available) return
         dismissGreeting()
         move(x, y, press, travelMs)
+    }
+
+    fun pinch(
+        cx: Float, cy: Float,
+        startAx: Float, startAy: Float, endAx: Float, endAy: Float,
+        startBx: Float, startBy: Float, endBx: Float, endBy: Float,
+        durationMs: Long,
+    ) {
+        if (!available) return
+        dismissGreeting()
+        move(cx, cy, press = false, travelMs = 100)
+        val half = 21 * d
+        fun glideFinger(view: View, sx: Float, sy: Float, ex: Float, ey: Float) {
+            view.animate().cancel()
+            view.translationX = sx - half
+            view.translationY = sy - half
+            view.alpha = 1f
+            view.scaleX = 0.85f
+            view.scaleY = 0.85f
+            view.animate()
+                .translationX(ex - half)
+                .translationY(ey - half)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(durationMs)
+                .setInterpolator(glide)
+                .withEndAction {
+                    view.animate().alpha(0f).scaleX(1.15f).scaleY(1.15f).setDuration(180).start()
+                }
+                .start()
+        }
+        glideFinger(fingerA, startAx, startAy, endAx, endAy)
+        glideFinger(fingerB, startBx, startBy, endBx, endBy)
     }
 
     private fun move(x: Float, y: Float, press: Boolean, travelMs: Long) {

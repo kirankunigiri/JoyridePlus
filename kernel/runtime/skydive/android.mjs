@@ -1,6 +1,6 @@
 // Android end of a live computer-use session. The transport owns delivery and may
 // request one frame while executing a command. Never replay an input.
-import {InvalidCommand, commandEvents, desktopCommand, desktopInk, editorKey} from './commands.mjs';
+import {InvalidCommand, commandEvents, desktopCommand, desktopInk, editorKey, parsePinchCommand} from './commands.mjs';
 import timers from 'node:timers/promises';
 import timing from './timing.json' with {type:'json'};
 
@@ -179,7 +179,7 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
     } catch (error) { return fail(error); }
     finally { reading = false; }
   }
-  async function execute({command_id, frame_id, command, x, y, input_video_capture_ntp_ms: capture}, typedText, phase, tapPicture) {
+  async function execute({command_id, frame_id, command, x, y, input_video_capture_ntp_ms: capture}, typedText, phase, tapPicture, pinch) {
     active();
     if (acting) throw Error('A command is already pending');
     const picture = capture === undefined ? frame : tapPicture ?? pictures.get(capture) ??
@@ -192,7 +192,8 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
         {x:Math.floor(frame.width/2), y:Math.floor(frame.height/2)} : undefined) : point(x, y, frame);
     // A structured text command is one insertion, even across newlines.
     // Keep it out of the line-oriented local viewer's command parser.
-    const op = phase && phase !== 'move' ? {cursor:origin} : typedText === undefined
+    const op = pinch ? {method:'pinch', cursor:{x:pinch.x, y:pinch.y}, params:{...pinch}}
+      : phase && phase !== 'move' ? {cursor:origin} : typedText === undefined
       ? action(command, origin, frame, wheel) : {method:'type_text', params:{text:typedText}};
     if (phase) {
       op.method = 'drag';
@@ -337,8 +338,17 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
       return result;
     }
     if (drag && body.type !== 'computer.move') throw new InvalidCommand('Expected drag motion or release');
-    if (foreground && body.type === 'computer.hotkey' && body.name === 'spotlight')
-      return execute({...source, command:'key spotlight'});
+    if (foreground && body.type === 'computer.confirm') {
+      const prompt = [body.prompt, body.message, body.text].find(v => typeof v === 'string' && v.trim());
+      if (prompt) {
+        const picture = pictures.get(input_video_capture_ntp_ms) ?? frame;
+        if (picture) await rpc('skydive_label', {stream_id, input_window:picture.input_window, text:prompt.trim()});
+      }
+      return {};
+    }
+    if (foreground && body.type === 'computer.confirm.cancel') return {};
+    if (foreground && body.type === 'computer.hotkey' && (body.name === 'spotlight' || body.name === 'show_desktop'))
+      return execute({...source, command:'key ' + body.name});
     if (body.type === 'computer.ink' || body.type === 'computer.annotations.clear') {
       if (!ink) throw new InvalidCommand('No ink surface');
       const picture = pictures.get(input_video_capture_ntp_ms);
@@ -362,6 +372,13 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
     if (body.type === 'computer.text') {
       if (typeof body.text !== 'string' || !body.text.length || body.text.length > 8192)
         throw new InvalidCommand('Invalid text');
+      if (foreground) {
+        const pinch = parsePinchCommand(body.text, frame);
+        if (pinch) {
+          edit = undefined;
+          return execute(source, undefined, undefined, undefined, pinch);
+        }
+      }
       try { return await execute(source, body.text); }
       finally { edit = undefined; }
     }
@@ -436,11 +453,12 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
     if (forgetPictures) pictures.clear();
     events.interrupt();
   }
-  // Service status is display-only. Use the last eligible picture unless
-  // the update names one, and let Android recheck the focused window.
+  // Service status is display-only. Deliver live narration even right after an
+  // input or window transition cleared pictures, as long as the stream is active
+  // and not paused on a safety check.
   async function announce(text, stamp = lastStamp) {
-    if (!foreground || stopped || !pictures.has(stamp) || events.paused) return;
-    const picture = pictures.get(stamp);
+    if (!foreground || stopped || !frame || events.paused) return;
+    const picture = pictures.get(stamp) ?? frame;
     await rpc('skydive_label', {stream_id, input_window:picture.input_window, text});
   }
   function audio() { active(); return rpc('skydive_audio', {stream_id}); }

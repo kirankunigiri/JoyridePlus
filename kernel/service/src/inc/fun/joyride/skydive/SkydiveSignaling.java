@@ -123,22 +123,32 @@ final class SkydiveSignaling implements AutoCloseable {
     }
 
     static JSONObject offer(String sdp, Platform platform, boolean ink) throws Exception {
+        return offer(sdp, platform, ink, 0, 0, "low", null);
+    }
+
+    static JSONObject offer(String sdp, Platform platform, boolean ink, int width, int height,
+            String reasoningEffort, String context) throws Exception {
         // The foreground overlay renders annotations in both input modes.
         var drawing = new JSONArray();
         if (ink) {
             drawing.put("ink");
             drawing.put("annotations.clear");
         }
+        String effort = (reasoningEffort == null || reasoningEffort.isBlank()) ? "low" : reasoningEffort;
         JSONObject computer = new JSONObject().put("platform", platform.wire)
-            .put("reasoning_effort", "low").put("command_extensions", new JSONArray().put("hangup"))
+            .put("reasoning_effort", effort).put("command_extensions", new JSONArray().put("hangup"))
             .put("timing", new JSONObject().put("sleep_mode", "relative")
                 .put("client_monotonic", true).put("client_action_freshness", true))
             .put("keyboard", new JSONObject().put("keys", new JSONArray())
                 .put("symbolic_hotkeys", new JSONArray()))
             .put("drawing", new JSONObject().put("supported", drawing))
             .put("previews", new JSONArray());
+        JSONObject session = new JSONObject().put("type", "skydive").put("computer", computer).put("input", new JSONArray());
+        if (context != null && !context.isBlank()) {
+            session.put("context", context);
+        }
         return new JSONObject()
-            .put("session", new JSONObject().put("type", "skydive").put("computer", computer).put("input", new JSONArray()))
+            .put("session", session)
             .put("transport", new JSONObject().put("type", "webrtc").put("dcid", 0).put("sdp", sdp));
     }
 
@@ -159,8 +169,14 @@ final class SkydiveSignaling implements AutoCloseable {
     }
 
     public Answer answer(String sdp, boolean ink) throws Exception {
+        return answer(sdp, ink, 0, 0, "low");
+    }
+
+    public Answer answer(String sdp, boolean ink, int width, int height, String reasoningEffort) throws Exception {
         long deadline = clock.getAsLong() + budget;
-        byte[] body = offer(sdp, PROTOTYPE_PLATFORM, ink).toString().getBytes(StandardCharsets.UTF_8);
+        String context = SkydivePrompts.androidContext(width, height, ink);
+        byte[] body = offer(sdp, PROTOTYPE_PLATFORM, ink, width, height, reasoningEffort, context)
+            .toString().getBytes(StandardCharsets.UTF_8);
         ChatCredentials credential = login.current(remaining(deadline));
         HttpsURLConnection request = (HttpsURLConnection) new URL("https://chatgpt.com/realtime/sd").openConnection();
         pending = request;

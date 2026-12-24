@@ -84,8 +84,10 @@ class SkydiveForeground : android.app.Service() {
             check(ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
             peer = SkydivePeer(this, task, projection, captureSize()).also { it.start() }
             main.postDelayed(deadline, handshake.toLong())
-            main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) },
-                transport.getLong("skydiveCallMs"))
+            val timeoutMs = JoyrideSettings.sessionTimeoutMs(this)
+            if (timeoutMs > 0L) {
+                main.postDelayed({ end(getString(R.string.pill_timeout), timedOut = true) }, timeoutMs)
+            }
         } catch (_: Exception) { end("Could not start screen sharing. Check app control and try again.") }
         return START_NOT_STICKY
     }
@@ -162,18 +164,45 @@ class SkydiveForeground : android.app.Service() {
         }
         observe()
         val window = target ?: return done(false)
+        if (method == "skydive_label") {
+            return done(runCatching { controls?.announce(p.getString("text")) == true }.getOrDefault(false))
+        }
         if (p.optLong("input_window", -1) != generation || w == 0) return done(false)
         // Shortcuts and typing can start an action without moving the pointer.
         if (method == "press_key" || method == "type_text") controls?.dismissGreeting()
         try {
             when (method) {
-                "skydive_label" -> done(controls?.announce(p.getString("text")) == true)
                 "skydive_ink" -> done(controls?.draw(p, w, h) == true)
-                "type_text" -> done(SkydiveEditor.apply(ax, window, p, p.getString("text")))
+                "pinch" -> {
+                    controls?.showAction(if (p.optBoolean("zoom_in", true)) "Zooming in" else "Zooming out")
+                    gesture!!.pinch(p, w, h, done)
+                }
+                "type_text" -> {
+                    val text = p.getString("text")
+                    val preview = text.replace(Regex("\\s+"), " ").trim()
+                    val shortPreview = if (preview.length > 24) preview.take(23) + "…" else preview
+                    controls?.showAction(if (shortPreview.isNotEmpty()) "Typing \"$shortPreview\"" else "Typing")
+                    done(SkydiveEditor.apply(ax, window, p, text))
+                }
                 "press_key" -> done(when (p.getString("key").lowercase()) {
-                    "back","esc","escape","browser_back","browserback","alt+left" ->
+                    "back","esc","escape","browser_back","browserback","alt+left" -> {
+                        controls?.showAction("Going back")
                         ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    }
+                    "show_desktop" -> {
+                        controls?.showAction("Home")
+                        ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    }
+                    "home" -> {
+                        if (window.editor == null && window.input == null) {
+                            controls?.showAction("Home")
+                            ax.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                        } else {
+                            SkydiveEditor.apply(ax, window, p, null)
+                        }
+                    }
                     "spotlight" -> {
+                        controls?.showAction("Opening apps")
                         val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
                         val pkg = home?.activityInfo?.packageName ?: return done(false)
                         ax.startActivity(Intent(Intent.ACTION_ALL_APPS).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -181,7 +210,18 @@ class SkydiveForeground : android.app.Service() {
                     }
                     else -> SkydiveEditor.apply(ax, window, p, null)
                 })
-                else -> gesture!!.apply(method, p, w, h, done)
+                else -> {
+                    when (method) {
+                        "click" -> controls?.showAction(if (p.optString("mouse_button") == "right") "Long pressing" else "Tapping")
+                        "drag" -> {
+                            val phase = p.optString("phase")
+                            if (phase.isEmpty() || phase == "down") {
+                                controls?.showAction(if (p.optBoolean("pointer_drag")) "Dragging" else "Scrolling")
+                            }
+                        }
+                    }
+                    gesture!!.apply(method, p, w, h, done)
+                }
             }
         } catch (_: Exception) { done(false) }
     }

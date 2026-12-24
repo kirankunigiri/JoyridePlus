@@ -113,6 +113,45 @@ export function editorKey({type, name, key, character, button}, held) {
   if (type === 'computer.hotkey' && shortcuts.has(name)) return {key:shortcuts.get(name)};
 }
 
+export function parsePinchCommand(text, frame) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim();
+  if (!/^@(?:zoom(?:\s|-)|ff\s+zoom(?:\s|-))/i.test(trimmed)) return;
+  const match = /^@(?:ff\s+)?zoom[\s-]+(in|out)(?:\s+(.*))?$/i.exec(trimmed);
+  if (!match) throw new InvalidCommand('Invalid pinch command');
+  const zoom_in = match[1].toLowerCase() === 'in';
+  const rest = (match[2] ?? '').replace(/[(),]/g, ' ').trim();
+  const tokens = rest ? rest.split(/\s+/) : [];
+  const numbers = [];
+  let scale;
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (lower === 'small' || lower === 'medium' || lower === 'large') {
+      if (scale !== undefined) throw new InvalidCommand('Duplicate pinch scale');
+      scale = lower;
+    } else if (/^-?\d+(?:\.\d+)?$/.test(token)) {
+      const value = Number(token);
+      if (!Number.isFinite(value)) throw new InvalidCommand('Invalid pinch coordinate');
+      numbers.push(value);
+    } else {
+      throw new InvalidCommand('Invalid pinch argument');
+    }
+  }
+  let x, y;
+  if (numbers.length === 0) {
+    x = Math.floor(frame.width / 2);
+    y = Math.floor(frame.height / 2);
+  } else if (numbers.length === 2) {
+    if (numbers[0] < 0 || numbers[0] >= frame.width || numbers[1] < 0 || numbers[1] >= frame.height)
+      throw new InvalidCommand('Pinch center outside picture');
+    x = Math.min(frame.width - 1, Math.round(numbers[0]));
+    y = Math.min(frame.height - 1, Math.round(numbers[1]));
+  } else {
+    throw new InvalidCommand('Invalid pinch coordinates');
+  }
+  return {zoom_in, x, y, scale: scale ?? 'medium'};
+}
+
 export function desktopCommand(command, cursor, frame) {
   const {type, x, y, button, dx, dy, key, character} = command;
   switch (type) {

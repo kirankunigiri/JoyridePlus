@@ -2,6 +2,8 @@ package inc.`fun`.joyride.skydive
 
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
+import android.text.TextUtils
 import android.view.*
 import android.view.WindowManager.LayoutParams.*
 import android.widget.*
@@ -21,15 +23,51 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
     }
     private val topInset = wm.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
         WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-    private val banner = SkydiveAnnouncement(ax, announcementMs)
+    private val banner = SkydiveAnnouncement(ax, maxOf(announcementMs, 10_000L))
+    private val actionChip = TextView(ax).apply {
+        visibility = View.GONE
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        textSize = 13f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(0xe6ffffff.toInt())
+        includeFontPadding = false
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(5), dp(12), dp(5))
+        background = GradientDrawable().apply {
+            setColor(0xdc111116.toInt())
+            cornerRadius = dp(16).toFloat()
+            setStroke(maxOf(1, dp(1)), 0x33ffffff)
+        }
+    }
+    private val hideAction = Runnable {
+        if (actionChip.visibility == View.VISIBLE) {
+            actionChip.animate().alpha(0f).setDuration(180).withEndAction {
+                actionChip.visibility = View.GONE
+                actionChip.alpha = 1f
+            }.start()
+        }
+    }
+    private val topStack = LinearLayout(ax).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false
+        addView(banner, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(actionChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        })
+    }
     private val ink = SkydiveInk(ax)
     private val pointer = SkydivePointer(ax)
+    private var lastCaptionText: String? = null
+    private var lastCaptionAt = 0L
+    private var lastBannerAt = 0L
     private val layer = FrameLayout(ax).apply {
         clipChildren = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(ink, MATCH_PARENT, MATCH_PARENT)
         addView(pointer, MATCH_PARENT, MATCH_PARENT)
-        addView(banner, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        addView(topStack, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             .apply { setMargins(dp(16), topInset + dp(8), dp(16), dp(48)) })
     }
     init {
@@ -43,26 +81,84 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
 
     fun dismissGreeting() = pointer.dismissGreeting()
 
-    fun announce(value: String) = banner.show(value).also { if (it) pointer.dismissGreeting() }
+    fun announce(value: String): Boolean {
+        val shown = banner.show(value)
+        if (shown) {
+            lastBannerAt = SystemClock.uptimeMillis()
+            pointer.dismissGreeting()
+        }
+        return shown
+    }
+
+    fun showAction(label: String) {
+        if (!layer.isAttachedToWindow || label.isBlank()) return
+        pointer.dismissGreeting()
+        actionChip.removeCallbacks(hideAction)
+        actionChip.animate().cancel()
+        actionChip.text = label
+        if (actionChip.visibility != View.VISIBLE) {
+            actionChip.alpha = 0f
+            actionChip.visibility = View.VISIBLE
+            actionChip.animate().alpha(1f).setDuration(110).start()
+        } else {
+            actionChip.alpha = 1f
+        }
+        actionChip.postDelayed(hideAction, 2_200L)
+    }
+
+    private fun dismissAction() {
+        actionChip.removeCallbacks(hideAction)
+        actionChip.animate().cancel()
+        actionChip.visibility = View.GONE
+        actionChip.alpha = 1f
+    }
 
     fun draw(params: JSONObject, width: Int, height: Int): Boolean {
         if (!layer.isAttachedToWindow) return false
         if (params.optBoolean("clear")) {
             ink.clear()
-            banner.dismiss()
+            lastCaptionText = null
             return true
         }
-        return ink.add(params, width, height).also { if (it) pointer.dismissGreeting() }
+        val drawn = ink.add(params, width, height)
+        if (drawn) {
+            pointer.dismissGreeting()
+            val caption = params.optString("text").trim()
+            if (caption.isNotEmpty()) {
+                lastCaptionText = caption
+                lastCaptionAt = SystemClock.uptimeMillis()
+            }
+        }
+        return drawn
     }
 
     fun point(x: Float, y: Float, press: Boolean, travelMs: Long = 100) {
         pointer.point(x, y, press, travelMs)
     }
 
+    fun pinch(
+        cx: Float, cy: Float,
+        startAx: Float, startAy: Float, endAx: Float, endAy: Float,
+        startBx: Float, startBy: Float, endBx: Float, endBy: Float,
+        durationMs: Long,
+    ) {
+        pointer.pinch(cx, cy, startAx, startAy, endAx, endAy, startBx, startBy, endBx, endBy, durationMs)
+    }
+
     fun targetChanged(available: Boolean) {
+        val now = SystemClock.uptimeMillis()
+        val carryCaption = if (available) lastCaptionText?.takeIf {
+            now - lastCaptionAt <= 3_500L && lastCaptionAt > lastBannerAt
+        } else null
+        lastCaptionText = null
         ink.clear()
         pointer.targetChanged(available)
-        banner.dismiss()
+        if (!available) {
+            banner.dismiss()
+            dismissAction()
+        } else if (carryCaption != null) {
+            announce(carryCaption)
+        }
     }
 
     fun showEndPill(message: String): Boolean {

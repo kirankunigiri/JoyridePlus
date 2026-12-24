@@ -28,6 +28,7 @@ import androidx.activity.ComponentActivity
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsClient
 import inc.`fun`.joyride.art.*
+import inc.`fun`.joyride.skydive.JoyrideSettings
 import inc.`fun`.joyride.skydive.SkydiveForeground
 import inc.`fun`.joyride.skydive.SkydiveWindows
 import kotlinx.coroutines.*
@@ -422,6 +423,18 @@ class MainActivity : ComponentActivity() {
             addTile()
             true
         }
+        val currentTimeout = JoyrideSettings.timeoutMinutes(this)
+        options.menu.add(getString(R.string.session_timeout_menu, JoyrideSettings.formatTimeout(currentTimeout)))
+            .setOnMenuItemClickListener {
+                chooseTimeout()
+                true
+            }
+        val currentEffort = JoyrideSettings.reasoningEffort(this)
+        options.menu.add(getString(R.string.reasoning_effort_menu, JoyrideSettings.formatEffort(currentEffort)))
+            .setOnMenuItemClickListener {
+                chooseReasoningEffort()
+                true
+            }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             options.menu.add(R.string.replay_setup).setOnMenuItemClickListener {
                 unwrapped = false
@@ -445,6 +458,48 @@ class MainActivity : ComponentActivity() {
         options.setOnDismissListener { popup = null }
         popup = options
         options.show()
+    }
+
+    private fun chooseTimeout() {
+        val values = JoyrideSettings.TIMEOUT_OPTIONS_MINUTES
+        val labels = values.map { minutes ->
+            val base = JoyrideSettings.formatTimeout(minutes)
+            if (minutes == JoyrideSettings.DEFAULT_TIMEOUT_MINUTES) "$base (default)" else base
+        }.toTypedArray()
+        val selected = values.indexOf(JoyrideSettings.timeoutMinutes(this)).coerceAtLeast(0)
+        dialog?.dismiss()
+        dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.session_timeout_title)
+            .setSingleChoiceItems(labels, selected) { d, which ->
+                val chosen = values[which]
+                JoyrideSettings.setTimeoutMinutes(this, chosen)
+                Toast.makeText(this, getString(R.string.session_timeout_saved, JoyrideSettings.formatTimeout(chosen)),
+                    Toast.LENGTH_SHORT).show()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun chooseReasoningEffort() {
+        val values = JoyrideSettings.EFFORT_OPTIONS
+        val labels = values.map { effort ->
+            val base = JoyrideSettings.formatEffort(effort)
+            if (effort == JoyrideSettings.DEFAULT_REASONING_EFFORT) "$base (default)" else base
+        }.toTypedArray()
+        val selected = values.indexOf(JoyrideSettings.reasoningEffort(this)).coerceAtLeast(0)
+        dialog?.dismiss()
+        dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.reasoning_effort_title)
+            .setSingleChoiceItems(labels, selected) { d, which ->
+                val chosen = values[which]
+                JoyrideSettings.setReasoningEffort(this, chosen)
+                Toast.makeText(this, getString(R.string.reasoning_effort_saved, JoyrideSettings.formatEffort(chosen)),
+                    Toast.LENGTH_SHORT).show()
+                d.dismiss()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun startVoice() {

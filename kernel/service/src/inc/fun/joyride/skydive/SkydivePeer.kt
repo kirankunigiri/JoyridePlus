@@ -169,12 +169,14 @@ internal class SkydivePeer(private val owner: SkydiveForeground, private val tas
                     var refresh = false
                     val signal = SkydiveSignaling({ login.access(refresh) }, SystemClock::elapsedRealtime,
                         owner.handshake, Dispatchers.IO.asExecutor()).also { exchange = it }
+                    val effort = JoyrideSettings.reasoningEffort(owner)
+                    val capture = size
                     if (closed) error("Stopped")
-                    try { signal.answer(sdp, ink) }
+                    try { signal.answer(sdp, ink, capture.first, capture.second, effort) }
                     catch (e: SkydiveSignaling.Status) {
                         if (e.code != 401 || closed) throw e
                         refresh = true
-                        signal.answer(sdp, ink)
+                        signal.answer(sdp, ink, capture.first, capture.second, effort)
                     }
                 }
                 if (closed) return@launch

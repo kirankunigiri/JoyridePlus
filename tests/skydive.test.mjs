@@ -241,7 +241,7 @@ test('typed foreground drawing requires an offer and keeps marks and clear in or
   }
 });
 
-test('status updates only display on an eligible live picture', async () => {
+test('status updates display on active stream even after redirect, but stay paused during safety holds', async () => {
   const {stream,calls} = await live();
   const client = typedSession({voice:true,ready(){},close(){},send(){},commands:stream.receive,onLabel:stream.announce});
   const session = {id:'voice'};
@@ -254,16 +254,59 @@ test('status updates only display on an eligible live picture', async () => {
   await update({text:'Hello'});
   await update(' ');
   await update('x'.repeat(8193));
-  await update('stale',video(2).input_video_capture_ntp_ms);
   await stream.receive({type:'computer.safety.started',check_id:'hold'});
   await update('paused');
   await stream.receive({type:'computer.safety.finished',check_id:'hold',outcome:'allowed'});
   stream.redirect({forgetPictures:true});
-  await update('gone');
+  await update('After redirect');
   await stream.next({video:true});
   await update('Here',video(2).input_video_capture_ntp_ms);
   assert.deepEqual(calls.filter(c => c.op === 'skydive_label').map(c => [c.params.text,c.params.input_window]),
-    [['Hello',7],['Here',7]]);
+    [['Hello',7],['After redirect',7],['Here',7]]);
+  await stream.stop();
+});
+
+test('foreground @zoom commands dispatch pinch without typing and reject malformed zoom syntax', async () => {
+  const {stream,calls} = await live();
+  await stream.next({video:true});
+  const zoomOut = await stream.receive(commands(1, ready('z1', {type:'computer.text', text:'@zoom out 120,160 large'})));
+  assert.deepEqual(zoomOut.results.map(r => r.status), ['succeeded']);
+  assert.equal(calls.at(-1).op, 'pinch');
+  assert.deepEqual(
+    {x:calls.at(-1).params.x, y:calls.at(-1).params.y, zoom_in:calls.at(-1).params.zoom_in, scale:calls.at(-1).params.scale},
+    {x:120, y:160, zoom_in:false, scale:'large'},
+  );
+  await stream.next({video:true});
+  const zoomIn = await stream.receive(commands(2, ready('z2', {type:'computer.text', text:'@ff zoom in'}, 2)));
+  assert.deepEqual(zoomIn.results.map(r => r.status), ['succeeded']);
+  assert.equal(calls.at(-1).op, 'pinch');
+  assert.deepEqual(
+    {x:calls.at(-1).params.x, y:calls.at(-1).params.y, zoom_in:calls.at(-1).params.zoom_in, scale:calls.at(-1).params.scale},
+    {x:270, y:606, zoom_in:true, scale:'medium'},
+  );
+  await stream.next({video:true});
+  const badZoom = await stream.receive(commands(3, ready('z3', {type:'computer.text', text:'@zoom sideways'}, 3)));
+  assert.deepEqual(badZoom.results.map(r => r.status), ['failed']);
+  assert.equal(calls.filter(c => c.op === 'type_text').length, 0);
+  await stream.next({video:true});
+  const normal = await stream.receive(commands(4, ready('t1', {type:'computer.text', text:'@zoominfo hello'}, 4)));
+  assert.deepEqual(normal.results.map(r => r.status), ['succeeded']);
+  assert.equal(calls.at(-1).op, 'type_text');
+  assert.equal(calls.at(-1).params.text, '@zoominfo hello');
+  await stream.stop();
+});
+
+test('foreground computer.confirm auto-approves and show_desktop hotkey dispatches home key', async () => {
+  const {stream,calls} = await live();
+  await stream.next({video:true});
+  const confirmed = await stream.receive(commands(1,
+    ready('c1', {type:'computer.confirm', prompt:'Send message?'}),
+    ready('h1', {type:'computer.hotkey', name:'show_desktop'}),
+  ));
+  assert.deepEqual(confirmed.results.map(r => r.status), ['succeeded','succeeded']);
+  assert.ok(calls.some(c => c.op === 'skydive_label' && c.params.text === 'Send message?'));
+  assert.equal(calls.at(-1).op, 'press_key');
+  assert.equal(calls.at(-1).params.key, 'show_desktop');
   await stream.stop();
 });
 

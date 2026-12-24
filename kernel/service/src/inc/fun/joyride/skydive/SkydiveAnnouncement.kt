@@ -63,10 +63,11 @@ internal class SkydiveAnnouncement(context: Context, private val durationMs: Lon
     }
 
     private var fading = false
+    private val hidden = if (besideCursor) INVISIBLE else GONE
     private val expiry = Runnable { if (besideCursor) fadeOut() else dismiss() }
 
     init {
-        visibility = INVISIBLE
+        visibility = hidden
         gravity = Gravity.CENTER_VERTICAL
         background = bubble
         words.setLineSpacing(bubble.lineGap.toFloat(), 1f)
@@ -117,7 +118,7 @@ internal class SkydiveAnnouncement(context: Context, private val durationMs: Lon
         dots?.cancel()
         dots = null
         animate().cancel()
-        visibility = INVISIBLE
+        visibility = hidden
         fading = false
         alpha = 1f
         words.text = null
