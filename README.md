@@ -1,16 +1,23 @@
-# <img src="docs/icon.svg" width="40" height="40" align="absmiddle" alt=""> Joyride
+# <img src="docs/icon.svg" width="40" height="40" align="absmiddle" alt=""> Joyride Plus
 
-An experimental port of OpenAI's Skydive to Android. **[Install Here](https://github.com/fundotinc/joyride/releases/latest)**
+A personal fork of [`fundotinc/joyride`](https://github.com/fundotinc/joyride) (OpenAI Skydive for Android) that installs alongside stock Joyride (`inc.fun.joyrideplus`) with **zero Shizuku**, **reboot-surviving Accessibility control**, and full foreground gestures & status visibility. **[Latest Release](https://github.com/kirankunigiri/JoyridePlus/releases/latest)**
 
-Joyride requires access to OpenAI’s Skydive, which is currently available to **ChatGPT Pro** users in supported regions outside the EU, Switzerland and the UK. See the [OpenAI announcement](https://openai.com/index/meet-skydive/) for full eligibility criteria.
+### What Joyride Plus adds over stock Joyride
+- **2-finger pinch-to-zoom (`@zoom in` / `@zoom out`):** Pure stock `AccessibilityService` multi-touch pinch with staggered touchdown, zero-velocity settle, and a live 2-finger pinch visual—no Shizuku needed.
+- **Full continuous gesture support (single-stroke, zero `continueStroke` dropouts):**
+  - **Hold-then-drag** (e.g. pulling apps out of Samsung’s Edge Panel into split screen or reordering icons) with pre-move stationary hold and drop settle.
+  - **Drag-then-hold** (e.g. swiping up from the bottom and holding to open Recents) with post-move stationary hold before release.
+  - **Smooth map panning & clamped scrolling** (350ms settled drags, 300ms clamped scrolls inside safe screen bounds).
+  - **Direct system hotkeys:** Back, Home (`show_desktop`), Recents (`mission_control`), and App Drawer (`spotlight`).
+- **Live status & action HUD:** Sends Android `session.context` to Skydive, keeps `computer.label.updated` / `text1` narration visible across app transitions, and shows a compact live action chip (`Zooming out`, `Holding & dragging`, `Scrolling`, etc.).
+- **Full unrestricted access:** Works across Samsung Edge Panel, ColorOS Smart Sidebar, floating windows, overlays, permission dialogs, password/PIN/numeric fields, and IME submit actions, and auto-approves client `computer.confirm` prompts.
+- **Configurable settings (`•••` menu):** Session timeout defaults to **10 min** (configurable to `5 / 10 / 15 / 30 / 60 min` or `No limit`) and configurable `reasoning_effort` (`Low / Medium / High`).
+
+Joyride Plus requires access to OpenAI’s Skydive, which is currently available to **ChatGPT Pro** users in supported regions outside the EU, Switzerland and the UK. See the [OpenAI announcement](https://openai.com/index/meet-skydive/) for full eligibility criteria.
 
 The same APK works on 32-bit and 64-bit ARM phones running **Android 13 or later**.
 
-[![Discord](https://img.shields.io/discord/1544483755685585028?label=Discord&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/qYBbGmwBhr)
-
-https://github.com/user-attachments/assets/b813320c-8d24-4f45-96f4-c1636f3f0c61
-
-[Install the latest APK](https://github.com/fundotinc/joyride/releases/latest)
+[Install the latest APK](https://github.com/kirankunigiri/JoyridePlus/releases/latest)
 
 ## How to use
 

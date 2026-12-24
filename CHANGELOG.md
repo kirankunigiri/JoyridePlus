@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.27-plus.5
+
+- Forked as **Joyride Plus** (`inc.fun.joyrideplus`) so it installs alongside stock Joyride with zero Shizuku required.
+- Added 2-finger pinch-to-zoom (`@zoom in` / `@zoom out` `[x,y]` `[small|medium|large]`) via atomic stock `AccessibilityService` gestures with a live 2-finger visual overlay.
+- Added Android `session.context` prompt, resilient top narration banner across app transitions, and a compact live action HUD chip.
+- Replaced fragile `continueStroke` drags with single-stroke atomic gestures supporting fast settled drags, pre-move long-press drags (e.g. Samsung Edge Panel → split screen), post-move hold drags (e.g. bottom swipe-and-hold → Recents), and clamped 300ms scrolls.
+- Added direct `show_desktop` (Home) and `mission_control` (Recents) hotkeys and auto-approved client `computer.confirm` prompts.
+- Removed window, sidebar, overlay, password/numeric field, and IME submit blockers for full device access.
+- Added configurable **Session timeout** (defaults to `10 min`; options `5 / 10 / 15 / 30 / 60 min / No limit`) and **Reasoning effort** (`Low / Medium / High`) in the **•••** menu.
+
 ## 0.1.27
 
 - Install the same APK on 32-bit and 64-bit ARM phones running Android 13 or later.
