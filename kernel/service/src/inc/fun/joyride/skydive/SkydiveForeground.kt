@@ -19,6 +19,7 @@ import org.json.JSONObject
 
 class SkydiveForeground : android.app.Service() {
     companion object {
+        private const val CHANNEL_ID = "session_controls"
         private val current = MutableStateFlow<SkydiveForeground?>(null)
         val session = current.asStateFlow()
         val active get() = current.value
@@ -54,6 +55,13 @@ class SkydiveForeground : android.app.Service() {
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") { end(); stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == "toggle_mute") {
+            active?.let { session ->
+                val mutedNow = session.muted ?: return START_NOT_STICKY
+                session.setMicrophoneMuted(!mutedNow)
+            }
+            return START_NOT_STICKY
+        }
         if (active != null) return START_NOT_STICKY
         val projection = intent?.getParcelableExtra("projection", Intent::class.java)
         val task = intent?.getStringExtra("task")
@@ -61,17 +69,18 @@ class SkydiveForeground : android.app.Service() {
         if (access == null || task == null || projection == null) { stopSelf(); return START_NOT_STICKY }
         ax = access
         ax.dismissEndAlert()
-        val manager = getSystemService(NotificationManager::class.java)!!
-        manager.createNotificationChannel(NotificationChannel("session", getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
-        val stop = PendingIntent.getService(this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE)
-        val note = Notification.Builder(this, "session").setSmallIcon(R.drawable.notification_cursor)
-            .setContentTitle(getString(R.string.session_active)).setContentText("Tap to stop sharing and control")
-            .setContentIntent(stop).setOngoing(true).build()
+        ensureNotificationChannel()
         val audio = if (task.isEmpty()) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
+        startForeground(1, buildNotification(voice = task.isEmpty(), muted = false),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or audio)
         microphone = if (task.isEmpty()) SessionMicrophone(
             record = { enabled, applied -> peer?.setRecording(enabled, applied) },
-            status = { if (active === this) MainActivity.update(getString(it)) }
+            status = {
+                if (active === this) {
+                    MainActivity.update(getString(it))
+                    updateNotification()
+                }
+            }
         ) else null
         current.value = this
         registerReceiver(locked, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
@@ -102,7 +111,57 @@ class SkydiveForeground : android.app.Service() {
     }
 
     internal fun setMicrophoneMuted(value: Boolean) {
-        if (active === this) microphone?.mute(value)
+        if (active === this) {
+            microphone?.mute(value)
+            updateNotification()
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(CHANNEL_ID, getString(R.string.app_name), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(voice: Boolean, muted: Boolean): Notification {
+        val stop = PendingIntent.getService(
+            this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val text = when {
+            !voice -> "Sharing screen · Tap Stop to end"
+            muted -> "Microphone muted · Screen sharing active"
+            else -> "Listening and sharing screen"
+        }
+        val builder = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.notification_cursor)
+            .setContentTitle(getString(R.string.session_active))
+            .setContentText(text)
+            .setContentIntent(stop)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+        if (voice) {
+            val toggleMute = PendingIntent.getService(
+                this, 1, Intent(this, javaClass).setAction("toggle_mute"), PendingIntent.FLAG_IMMUTABLE,
+            )
+            val muteLabel = if (muted) "Unmute" else "Mute"
+            builder.addAction(Notification.Action.Builder(null, muteLabel, toggleMute).build())
+        }
+        return builder.build()
+    }
+
+    private fun updateNotification() {
+        if (active !== this) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val voice = microphone != null
+        val mutedNow = microphone?.muted == true
+        manager.notify(1, buildNotification(voice, mutedNow))
     }
 
     private fun captureSize() = SkydiveVideo.captureSize(screen.width(), screen.height())

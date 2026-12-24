@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.27-plus.6
+
+- Added `POST_NOTIFICATIONS` permission and an immediate, persistent session notification with one-tap **Stop** and **Mute / Unmute** buttons (no extra on-screen clutter).
+
 ## 0.1.27-plus.5
 
 - Forked as **Joyride Plus** (`inc.fun.joyrideplus`) so it installs alongside stock Joyride with zero Shizuku required.

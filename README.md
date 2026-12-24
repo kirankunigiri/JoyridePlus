@@ -12,6 +12,7 @@ A personal fork of [`fundotinc/joyride`](https://github.com/fundotinc/joyride) (
 - **Live status & action HUD:** Sends Android `session.context` to Skydive, keeps `computer.label.updated` / `text1` narration visible across app transitions, and shows a compact live action chip (`Zooming out`, `Holding & dragging`, `Scrolling`, etc.).
 - **Full unrestricted access:** Works across Samsung Edge Panel, ColorOS Smart Sidebar, floating windows, overlays, permission dialogs, password/PIN/numeric fields, and IME submit actions, and auto-approves client `computer.confirm` prompts.
 - **Configurable settings (`•••` menu):** Session timeout defaults to **10 min** (configurable to `5 / 10 / 15 / 30 / 60 min` or `No limit`) and configurable `reasoning_effort` (`Low / Medium / High`).
+- **Persistent notification controls:** Shows an immediate, silent ongoing notification while active with one-tap **Stop** and **Mute / Unmute** buttons.
 
 Joyride Plus requires access to OpenAI’s Skydive, which is currently available to **ChatGPT Pro** users in supported regions outside the EU, Switzerland and the UK. See the [OpenAI announcement](https://openai.com/index/meet-skydive/) for full eligibility criteria.
 
