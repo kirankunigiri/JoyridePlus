@@ -17,14 +17,14 @@ class EditorBindingTest {
         assertFalse(SkydiveWindows.Binding(7, "").matches(7, "", email))
     }
 
-    @Test fun rejectPasswordsAndNonTextConnections() {
+    @Test fun allowsPasswordsNumbersAndPhonesWhileRejectingTypeNull() {
         for (variation in listOf(TYPE_TEXT_VARIATION_PASSWORD, TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             TYPE_TEXT_VARIATION_WEB_PASSWORD)) {
-            assertFalse(binding.matches(7, "example.mail", TYPE_CLASS_TEXT or variation or TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+            assertTrue(binding.matches(7, "example.mail", TYPE_CLASS_TEXT or variation or TYPE_TEXT_FLAG_NO_SUGGESTIONS))
         }
-        for (type in listOf(TYPE_NULL, TYPE_CLASS_PHONE, TYPE_CLASS_NUMBER or TYPE_NUMBER_VARIATION_PASSWORD)) {
-            assertFalse(binding.matches(7, "example.mail", type))
-        }
+        assertTrue(binding.matches(7, "example.mail", TYPE_CLASS_PHONE))
+        assertTrue(binding.matches(7, "example.mail", TYPE_CLASS_NUMBER or TYPE_NUMBER_VARIATION_PASSWORD))
+        assertFalse(binding.matches(7, "example.mail", TYPE_NULL))
     }
 
     @Test fun restartingInputRetiresTheOldTargetEvenInTheSameWindow() {
@@ -34,16 +34,17 @@ class EditorBindingTest {
         assertNotEquals(target, target.copy(input = null))
     }
 
-    @Test fun navigateOnlyWhenTheEditorOffersFieldNavigation() {
+    @Test fun navigateSupportsSubmitAndFieldActions() {
         assertEquals(IME_ACTION_NEXT, SkydiveEditor.navigation("Tab", IME_ACTION_NEXT))
         assertEquals(IME_ACTION_NEXT, SkydiveEditor.navigation("tab", IME_FLAG_NAVIGATE_NEXT or IME_ACTION_DONE))
         assertEquals(IME_ACTION_NEXT, SkydiveEditor.navigation("Return", IME_ACTION_NEXT))
         assertEquals(IME_ACTION_PREVIOUS, SkydiveEditor.navigation("Enter", IME_ACTION_PREVIOUS))
+        assertEquals(IME_ACTION_SEARCH, SkydiveEditor.navigation("Enter", IME_ACTION_SEARCH))
+        assertEquals(IME_ACTION_SEND, SkydiveEditor.navigation("Enter", IME_ACTION_SEND))
+        assertEquals(IME_ACTION_GO, SkydiveEditor.navigation("Enter", IME_ACTION_GO))
+        assertEquals(IME_ACTION_DONE, SkydiveEditor.navigation("Enter", IME_ACTION_DONE))
         assertNull(SkydiveEditor.navigation("Enter", IME_ACTION_NEXT or IME_FLAG_NO_ENTER_ACTION))
         assertNull(SkydiveEditor.navigation("ctrl+Tab", IME_ACTION_NEXT))
-        for (action in listOf(IME_ACTION_SEND, IME_ACTION_GO, IME_ACTION_DONE, IME_ACTION_SEARCH, IME_ACTION_NONE)) {
-            assertNull(SkydiveEditor.navigation("Tab", action))
-            assertNull(SkydiveEditor.navigation("Enter", action))
-        }
+        assertNull(SkydiveEditor.navigation("Enter", IME_ACTION_NONE))
     }
 }

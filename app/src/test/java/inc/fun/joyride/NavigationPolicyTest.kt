@@ -5,23 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationPolicyTest {
-    @Test fun settingsIsAnAppWindowOnly() {
+    @Test fun allowsAllWindowsForFullAccess() {
         assertTrue(navigationAllowed(TYPE_APPLICATION, "com.android.settings", null))
-        assertFalse(navigationAllowed(TYPE_SYSTEM, "com.android.settings", null))
-        assertFalse(navigationAllowed(TYPE_INPUT_METHOD, "com.android.settings", null))
-    }
-
-    @Test fun systemUiNeedsEvidenceOfTheShade() {
-        for (type in listOf(TYPE_APPLICATION, TYPE_SYSTEM)) {
-            assertFalse(navigationAllowed(type, "com.android.systemui", null))
-        }
-        assertFalse(navigationAllowed(TYPE_SYSTEM, "example.app", null))
-    }
-
-    @Test fun permissionAndInstallPromptsRemainExcluded() {
-        for (prefix in listOf("com.android", "com.google.android")) {
-            assertFalse(navigationAllowed(TYPE_APPLICATION, "$prefix.permissioncontroller", null))
-            assertFalse(navigationAllowed(TYPE_APPLICATION, "$prefix.packageinstaller", null))
-        }
+        assertTrue(navigationAllowed(TYPE_SYSTEM, "com.samsung.android.app.cocktailbarservice", null))
+        assertTrue(navigationAllowed(TYPE_SYSTEM, "com.samsung.android.app.taskedge", null))
+        assertTrue(navigationAllowed(TYPE_SYSTEM, "com.coloros.smartsidebar", null))
+        assertTrue(navigationAllowed(TYPE_SYSTEM, "com.android.systemui", null))
+        assertTrue(navigationAllowed(TYPE_APPLICATION, "com.google.android.permissioncontroller", null))
+        assertTrue(navigationAllowed(TYPE_INPUT_METHOD, "com.samsung.android.honeyboard", null))
     }
 }
