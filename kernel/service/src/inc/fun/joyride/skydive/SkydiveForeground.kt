@@ -167,7 +167,11 @@ class SkydiveForeground : android.app.Service() {
         if (method == "skydive_label") {
             return done(runCatching { controls?.announce(p.getString("text")) == true }.getOrDefault(false))
         }
-        if (p.optLong("input_window", -1) != generation || w == 0) return done(false)
+        if (p.optLong("input_window", -1) != generation || w == 0) {
+            Log.w("Joyride", "Dropped $method (window=${p.optLong("input_window", -1)} gen=$generation w=$w)")
+            return done(false)
+        }
+        if (method != "skydive_cursor") Log.i("Joyride", "Dispatch $method")
         // Shortcuts and typing can start an action without moving the pointer.
         if (method == "press_key" || method == "type_text") controls?.dismissGreeting()
         try {

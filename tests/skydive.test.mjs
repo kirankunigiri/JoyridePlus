@@ -330,20 +330,35 @@ test('only ready ink draws, clearing it leaves the app untouched and the next vo
     'skydive_frame','skydive_ink','skydive_stop']);
 });
 
-test('overlapping Live Voice marks and clears stay ordered without queuing a gesture', async () => {
+test('overlapping Live Voice marks and clears stay ordered and queue a following gesture without dropping it', async () => {
   const attaching = Promise.withResolvers();
   const {stream,calls} = await live({skydive_ink:() => attaching.promise});
   await stream.next({video:true});
   const first = stream.receive(commands(1,ready('circle',stroke)));
   const caption = stream.receive(commands(2,ready('text',inkText)));
   const clear = stream.receive(commands(3,ready('clear',clearInk)));
-  const gesture = await stream.receive(commands(4,ready('enter',press)));
-  assert.equal(gesture.results[0].status,'skipped');
+  const gesture = stream.receive(commands(4,ready('enter',press)));
   assert.equal(calls.filter(c => c.op === 'skydive_ink').length,1);
   attaching.resolve(true);
-  const replies = await Promise.all([first,caption,clear]);
-  assert.deepEqual(replies.map(r => r.results[0].status),['succeeded','succeeded','succeeded']);
-  assert.deepEqual(calls.slice(2).map(c => c.params.text ?? c.params.clear ?? 'stroke'),['stroke','391',true]);
+  const replies = await Promise.all([first,caption,clear,gesture]);
+  assert.deepEqual(replies.map(r => r.results[0].status),['succeeded','succeeded','succeeded','succeeded']);
+  assert.deepEqual(calls.slice(2).map(c => c.params.text ?? c.params.clear ?? c.op),['skydive_ink','391',true,'press_key']);
+  await stream.stop();
+});
+
+test('a text1 caption followed immediately by @zoom out executes both without dropping pinch', async () => {
+  const drawing = Promise.withResolvers();
+  const {stream,calls} = await live({skydive_ink:() => drawing.promise});
+  await stream.next({video:true});
+  const caption = stream.receive(commands(1,ready('cap',inkText)));
+  const zoom = stream.receive(commands(2,ready('z',{type:'computer.text',text:'@zoom out large'})));
+  drawing.resolve(true);
+  const [capRes, zoomRes] = await Promise.all([caption, zoom]);
+  assert.equal(capRes.results[0].status, 'succeeded');
+  assert.equal(zoomRes.results[0].status, 'succeeded');
+  assert.equal(calls.at(-1).op, 'pinch');
+  assert.equal(calls.at(-1).params.zoom_in, false);
+  assert.equal(calls.at(-1).params.scale, 'large');
   await stream.stop();
 });
 

@@ -284,11 +284,12 @@ export function commandEvents(execute, stop, resetCursor, endVoiceTurn, holding)
     // the revision and observation after the wait.
     if (tail?.kind === 'sleep' || (!tail && !holding() && types.includes('computer.sleep'))) return 'sleep';
     if ((!tail || tail.kind === 'ink') &&
-        types.every(type => type === 'computer.ink' || type === 'computer.annotations.clear')) return 'ink';
-    let kind = tail?.kind ?? holding() ?? 'start';
+        types.every(type => type === 'computer.ink' || type === 'computer.annotations.clear' || type === 'computer.label')) return 'ink';
+    let kind = (tail?.kind === 'ink' ? 'start' : tail?.kind) ?? holding() ?? 'start';
     for (const {command} of ready) {
       if (!command) continue;
       const {type} = command;
+      if (type === 'computer.ink' || type === 'computer.annotations.clear' || type === 'computer.label') continue;
       // Schedule dependent batches without interpreting modifier transitions
       // here. Only dispatch sees which earlier presses Android accepted.
       if (kind === 'editing' && ['computer.sleep','computer.release','computer.press'].includes(type)) continue;
@@ -301,6 +302,7 @@ export function commandEvents(execute, stop, resetCursor, endVoiceTurn, holding)
       else if (kind === 'held' && (type === 'computer.sleep' || type === 'computer.move')) continue;
       else if ((kind === 'held' && type === 'computer.release') ||
                (kind === 'aim' && type === 'computer.click')) kind = 'done';
+      else if (tail?.kind === 'ink') return 'done';
       else return;
     }
     return kind;

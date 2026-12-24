@@ -34,6 +34,7 @@ internal class SkydiveCalls(
                 engine.function("randomUUID") { UUID.randomUUID().toString() }
                 engine.function("takeMessage") { current }
                 engine.function("utf8Size") { (it[0] as String).toByteArray().size }
+                engine.function("logWarn") { android.util.Log.w("Joyride", it[0] as String); Unit }
                 engine.function("activate") { if (!closed) main.post(activate); Unit }
                 engine.function("endCall") { args ->
                     val outcome = when {

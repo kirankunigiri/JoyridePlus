@@ -94,6 +94,10 @@ internal class SkydiveOverlays(private val ax: SkydiveWindows, announcementMs: L
         if (!layer.isAttachedToWindow || label.isBlank()) return
         pointer.dismissGreeting()
         actionChip.removeCallbacks(hideAction)
+        if (actionChip.visibility == View.VISIBLE && actionChip.text.toString() == label && actionChip.alpha == 1f) {
+            actionChip.postDelayed(hideAction, 2_200L)
+            return
+        }
         actionChip.animate().cancel()
         actionChip.text = label
         if (actionChip.visibility != View.VISIBLE) {

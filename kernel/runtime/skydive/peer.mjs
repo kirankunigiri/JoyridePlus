@@ -25,7 +25,7 @@ const timers = {setTimeout(ms, _, {signal}) {
   });
 }};
 const Buffer = {byteLength: utf8Size};
-const console = {error() {}};
+const console = {error(...parts) { logWarn(parts.map(String).join(' ')); }};
 function finish(error) {
   endCall(Boolean(error), error?.code === 'SKYDIVE_ACCESS', error?.code === 'SKYDIVE_LIMIT');
 }
