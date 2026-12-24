@@ -296,6 +296,22 @@ test('foreground @zoom commands dispatch pinch without typing and reject malform
   await stream.stop();
 });
 
+test('right-button drag sets long_press and releases cleanly across move', async () => {
+  const {stream,calls} = await live();
+  await stream.next({video:true});
+  const res = await stream.receive(commands(1,
+    ready('m1', move(480, 400)),
+    ready('d1', {type:'computer.drag', button:'right'}),
+    ready('m2', move(240, 400)),
+    ready('u1', {type:'computer.release', button:'right'}),
+  ));
+  assert.deepEqual(res.results.map(r => r.status), ['succeeded','succeeded','succeeded','succeeded']);
+  const drags = calls.filter(c => c.op === 'drag');
+  assert.deepEqual(drags.map(c => [c.params.phase, c.params.long_press]),
+    [['down', true], ['move', true], ['up', true]]);
+  await stream.stop();
+});
+
 test('foreground computer.confirm auto-approves and show_desktop hotkey dispatches home key', async () => {
   const {stream,calls} = await live();
   await stream.next({video:true});

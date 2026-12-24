@@ -17,6 +17,8 @@ final class SkydivePrompts {
             .append("Do what the user asks on the phone, answer their questions, then wait for the next request. ")
             .append("The session stays open until the user ends it. Use hangup only when the user asks you to end the session. ")
             .append("A left click is a tap, a right click is a long press, and dragging swipes. ")
+            .append("To long-press and drag (for example, dragging an app icon out of a side panel into split screen or reordering icons), ")
+            .append("start computer.drag, pause ~700ms with computer.sleep (or wait until you see the icon lift on screen), move to the drop target, and release. ")
             .append("Escape or Alt+Left goes back. ")
             .append("The show_desktop hotkey goes to the Home screen, and the spotlight hotkey opens the app drawer. ")
             .append("The scroll wheel scrolls the view under the pointer. Use computer.text for typing and Enter to submit. ")

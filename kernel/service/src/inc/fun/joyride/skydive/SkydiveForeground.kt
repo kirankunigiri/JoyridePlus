@@ -125,6 +125,11 @@ class SkydiveForeground : android.app.Service() {
             w = 0
             h = 0
             peer?.resize(captureSize())
+        } else if (next != null && gesture?.isDragging == true) {
+            // A held drag-and-drop (e.g. pulling an app out of Samsung Edge Panel into split screen)
+            // intentionally changes the focused window when the icon lifts. Keep the drag alive!
+            target = next
+            return
         }
         controls?.targetChanged(next != null)
         target = next

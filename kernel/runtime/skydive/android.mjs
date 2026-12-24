@@ -197,7 +197,7 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
       ? action(command, origin, frame, wheel) : {method:'type_text', params:{text:typedText}};
     if (phase) {
       op.method = 'drag';
-      op.params = {...op.cursor, gesture_id:drag.gesture_id, phase};
+      op.params = {...op.cursor, gesture_id:drag.gesture_id, phase, ...(drag.button === 'right' && {long_press:true})};
     }
     const started = events.revision;
     sequence = command_id;
@@ -317,18 +317,20 @@ export async function openSkydive(app, call, signal, task, onFailure, retainDisp
     // Desktop drag presses the button now. Motion and release share the
     // same touch, even when all three refer to the original picture.
     if (body.type === 'computer.drag') {
-      if (!cursor || drag || body.button !== 'left' || body.x !== undefined || body.y !== undefined)
+      const btn = body.button ?? 'left';
+      if (!cursor || drag || (btn !== 'left' && btn !== 'right') || body.x !== undefined || body.y !== undefined)
         throw new InvalidCommand('Invalid drag start');
       // Begin the one gesture budget before DOWN crosses the device
       // boundary. Moves, fresh frames and sleeps cannot extend it.
       const timer = setTimeout(() => events.interrupt(), timing.input.skydiveHoldMs);
       drag = {gesture_id:command_id, input_window:frame.input_window, stamp:input_video_capture_ntp_ms,
-        timer};
+        button:btn, timer};
       return execute(source, undefined, 'down');
     }
     if (body.type === 'computer.release') {
       if (!drag || !cursor) return {interrupted:true};
-      if (body.key != null || body.character != null || (body.button != null && body.button !== 'left') ||
+      if (body.key != null || body.character != null ||
+          (body.button != null && body.button !== drag.button && body.button !== 'left') ||
           body.x != null || body.y != null) throw new InvalidCommand('Invalid pointer release');
       // Once UP is in flight, Android owns the deadline. Its watchdog
       // rejects an expired touch, but a delayed receipt cannot undo UP.
